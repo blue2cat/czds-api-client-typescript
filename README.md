@@ -27,7 +27,15 @@ Place a `config.json` beside `package.json`, or expose the same payload through 
 - `working.directory` (optional) defaults to the current working directory; a `zonefiles/` folder is created inside it.
 - `user.agent` (optional) overrides the default `czds-client-typescript/1.0.0`; you can also supply `CZDS_USER_AGENT`.
 
-You can keep secrets out of source control by exporting `CZDS_CONFIG` before running the client:
+### Running via NPM:
+
+```powershell
+$env:CZDS_CONFIG = Get-Content ./config.json -Raw
+npm install czds-client
+npx czds-client
+```
+
+### Running from within the repo:
 
 ```powershell
 $env:CZDS_CONFIG = Get-Content ./config.json -Raw

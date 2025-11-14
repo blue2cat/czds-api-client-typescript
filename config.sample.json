@@ -1,0 +1,9 @@
+{
+  "icann.account.username": "user@example.com",
+  "icann.account.password": "your-password",
+  "authentication.base.url": "https://account-api.icann.org",
+  "czds.base.url": "https://czds-api.icann.org",
+  "tlds": ["example", "example2"],
+  "working.directory": "./data",
+  "user.agent": "czds-client-typescript/1.0.0 (+https://example.com/contact)"
+}
