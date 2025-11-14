@@ -1,0 +1,48 @@
+{
+  "name": "czds-client",
+  "version": "1.0.0",
+  "description": "A simple CZDS downloader",
+  "main": "dist/index.js",
+  "type": "module",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "start": "tsx src/cli.ts",
+    "dev": "tsx --watch src/cli.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "czds",
+    "icann",
+    "downloader",
+    "typescript"
+  ],
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./cli": "./dist/cli.js"
+  },
+  "bin": {
+    "czds-client": "./dist/cli.js"
+  },
+  "author": "blue2cat",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "prettier": "3.6.2",
+    "tsx": "^4.19.1",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.13.2"
+  }
+}
