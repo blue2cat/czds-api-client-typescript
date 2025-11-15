@@ -82,8 +82,7 @@ function determineZoneVersion(headers: Record<string, string | undefined>) {
       const iso = parsed.toISOString();
       return iso
         .replace(/[-:]/g, "")
-        .replace(/\.\d{3}Z$/, "Z")
-        .replace(/Z$/, "Z");
+        .replace(/\.\d{3}Z$/, "Z");
     }
   }
   return null;
