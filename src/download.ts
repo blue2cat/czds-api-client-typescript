@@ -13,25 +13,28 @@ import { authenticate } from "./authenticate.js";
 import extractZoneArchive from "./extract.js";
 import { Config, AppContext, AuthState } from "./custom-types.js";
 import { requireField, loadConfig } from "./config.js";
+import { defaultUserAgent } from "./utils.js";
 
 function resolveUserAgent(config: Config) {
-  const candidate =
-    config["user.agent"]?.trim() || process.env.CZDS_USER_AGENT?.trim();
-  if (candidate) return candidate;
-  return "czds-client-typescript/1.0.0 (+https://github.com/blue2cat/czds-api-client-typescript)";
-}
-
-function parseFilenameFromContentDisposition(
-  header?: string | string[]
-): string | null {
-  if (!header) return null;
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = value.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
-  return match?.[1] ?? null;
+  return (
+    config["user.agent"]?.trim() ||
+    process.env.CZDS_USER_AGENT?.trim() ||
+    defaultUserAgent
+  );
 }
 
 /**
- * Determine a zone file version string from HTTP headers.
+ * Parse a filename from a Content-Disposition header value.
+ */
+function parseFilename(header?: string | string[]) {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value) return null;
+  const m = value.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Determine a zone file version string from the Last-Modified header.
  */
 function determineZoneVersion(headers: Record<string, string | undefined>) {
   const lastModified = headers["last-modified"];
@@ -42,10 +45,10 @@ function determineZoneVersion(headers: Record<string, string | undefined>) {
       return iso.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     }
   }
-  return null;
+  return;
 }
 
-function appendVersionToFilename(filename: string, version: string) {
+function appendVersion(filename: string, version: string) {
   if (!version) return filename;
 
   const normalizedVersion = version.replace(/[^A-Za-z0-9._-]/g, "");
@@ -79,7 +82,7 @@ function extractTldFromLink(link: string) {
   return lastSegment.replace(/\.zone$/i, "").toLowerCase();
 }
 
-function filterLinksByTlds(links: string[], tlds: string[]) {
+function filterLinks(links: string[], tlds: string[]) {
   if (!tlds.length) {
     return { matched: links, missing: [] };
   }
@@ -108,7 +111,7 @@ function filterLinksByTlds(links: string[], tlds: string[]) {
   return { matched, missing };
 }
 
-async function fetchZoneLinks(context: AppContext, authState: AuthState) {
+async function fetchZones(context: AppContext, authState: AuthState) {
   const linksUrl = `${context.czdsBaseUrl.replace(/\/+$/, "")}/czds/downloads/links`;
   const response = await axios.get(linksUrl, {
     headers: {
@@ -116,7 +119,6 @@ async function fetchZoneLinks(context: AppContext, authState: AuthState) {
       "User-Agent": context.userAgent,
       Accept: "application/json",
     },
-    validateStatus: () => true,
   });
 
   if (response.status === 200) {
@@ -138,7 +140,7 @@ async function fetchZoneLinks(context: AppContext, authState: AuthState) {
       context.authBaseUrl,
       context.userAgent
     );
-    return fetchZoneLinks(context, authState);
+    return fetchZones(context, authState);
   }
 
   if (response.status === 429) {
@@ -158,7 +160,7 @@ async function fetchZoneLinks(context: AppContext, authState: AuthState) {
   );
 }
 
-async function downloadOneZone(
+async function downloadZone(
   url: string,
   context: AppContext,
   authState: AuthState,
@@ -169,15 +171,12 @@ async function downloadOneZone(
     headers: {
       Authorization: `Bearer ${authState.token}`,
       "User-Agent": context.userAgent,
-      Accept: "text/dns",
     },
-    responseType: "stream",
-    validateStatus: () => true,
   });
 
   if (response.status === 200) {
     const contentDisposition = response.headers["content-disposition"];
-    let filename = parseFilenameFromContentDisposition(contentDisposition);
+    let filename = parseFilename(contentDisposition);
 
     if (!filename) {
       const lastSegment = url.split("/").pop() ?? "downloaded.zone";
@@ -189,7 +188,7 @@ async function downloadOneZone(
       response.headers as Record<string, string | undefined>
     );
     if (version) {
-      filename = appendVersionToFilename(filename, version);
+      filename = appendVersion(filename, version);
     }
 
     filename = path.basename(filename);
@@ -231,7 +230,7 @@ async function downloadOneZone(
       context.authBaseUrl,
       context.userAgent
     );
-    await downloadOneZone(url, context, authState, outputDirectory);
+    await downloadZone(url, context, authState, outputDirectory);
     return;
   }
 
@@ -277,7 +276,7 @@ async function downloadZoneFiles(
 
   for (const link of links) {
     try {
-      await downloadOneZone(link, context, authState, outputDirectory);
+      await downloadZone(link, context, authState, outputDirectory);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`Unexpected error while downloading ${link}: ${message}`);
@@ -320,8 +319,8 @@ export async function run() {
   const token = await authenticate(username, password, authBaseUrl, userAgent);
   const authState: AuthState = { token };
 
-  const zoneLinks = await fetchZoneLinks(context, authState);
-  const { matched, missing } = filterLinksByTlds(zoneLinks, tlds);
+  const zoneLinks = await fetchZones(context, authState);
+  const { matched, missing } = filterLinks(zoneLinks, tlds);
 
   if (missing.length) {
     console.warn(
