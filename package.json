@@ -34,7 +34,7 @@
   "author": "blue2cat",
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^24.10.1",
     "prettier": "3.6.2",
     "tsx": "^4.19.1",
     "typescript": "^5.0.0"
