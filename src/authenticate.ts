@@ -1,13 +1,5 @@
 import axios from "axios";
 
-function buildAuthenticateUrl(baseUrl: string) {
-  const trimmed = baseUrl.replace(/\/+$/, "");
-  if (/(?:\/|^)api\/authenticate$/i.test(trimmed)) {
-    return trimmed;
-  }
-  return `${trimmed}/api/authenticate`;
-}
-
 /**
  * Authenticate against the CZDS API and return an access token.
  */
@@ -51,4 +43,12 @@ export async function authenticate(
   const fallbackMessage = `Failed to authenticate user ${username} (HTTP ${status})`;
   const message = errorMsgs[status] ?? fallbackMessage;
   throw new Error(message);
+}
+
+function buildAuthenticateUrl(baseUrl: string) {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  if (/(?:\/|^)api\/authenticate$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed}/api/authenticate`;
 }

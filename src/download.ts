@@ -6,35 +6,13 @@ import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 
 /* Third-party modules */
-import axios, { AxiosHeaders } from "axios";
+import axios from "axios";
 
 /* Local modules */
 import { authenticate } from "./authenticate.js";
 import extractZoneArchive from "./extract.js";
-import type { Config, AppContext, AuthState } from "./custom-types.js";
-
-function loadConfig(): Config {
-  try {
-    if (process.env.CZDS_CONFIG) {
-      return JSON.parse(process.env.CZDS_CONFIG);
-    }
-    const cfgPath = path.resolve(process.cwd(), "config.json");
-    const raw = fs.readFileSync(cfgPath, "utf8");
-    return JSON.parse(raw);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`Error loading config.json file: ${message}`);
-    process.exit(1);
-  }
-}
-
-function requireField<T extends string>(value: T | undefined, name: string) {
-  if (!value) {
-    console.error(`'${name}' parameter not found in the config.json file`);
-    process.exit(1);
-  }
-  return value;
-}
+import { Config, AppContext, AuthState } from "./custom-types.js";
+import { requireField, loadConfig } from "./config.js";
 
 function resolveUserAgent(config: Config) {
   const candidate =
@@ -61,9 +39,7 @@ function determineZoneVersion(headers: Record<string, string | undefined>) {
     const parsed = new Date(lastModified);
     if (!Number.isNaN(parsed.getTime())) {
       const iso = parsed.toISOString();
-      return iso
-        .replace(/[-:]/g, "")
-        .replace(/\.\d{3}Z$/, "Z");
+      return iso.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     }
   }
   return null;
