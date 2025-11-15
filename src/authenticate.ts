@@ -1,21 +1,19 @@
 import axios from "axios";
 
+import { AppContext } from "./custom-types.js";
+import { resolve } from "path";
+
 /**
  * Authenticate against the CZDS API and return an access token.
  */
-export async function authenticate(
-  username: string,
-  password: string,
-  authUrl: string,
-  userAgent: string
-) {
-  const url = buildAuthenticateUrl(authUrl);
+export async function authenticate(context: AppContext) {
+  const url = buildAuthenticateUrl(context.authBaseUrl);
   const headers = {
     "Content-Type": "application/json",
     Accept: "application/json",
-    "User-Agent": userAgent,
+    "User-Agent": context.userAgent,
   };
-  const body = { username, password };
+  const body = { username: context.username, password: context.password };
 
   // Avoid throwing on non-2xx so we can surface API-specific errors
   const res = await axios.post(url, body, { headers });
@@ -40,7 +38,7 @@ export async function authenticate(
     500: "Authentication service returned an internal error (HTTP 500)",
   };
 
-  const fallbackMessage = `Failed to authenticate user ${username} (HTTP ${status})`;
+  const fallbackMessage = `Failed to authenticate user ${context.username} (HTTP ${status})`;
   const message = errorMsgs[status] ?? fallbackMessage;
   throw new Error(message);
 }

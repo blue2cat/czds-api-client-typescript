@@ -11,17 +11,9 @@ import axios from "axios";
 /* Local modules */
 import { authenticate } from "./authenticate.js";
 import extractZoneArchive from "./extract.js";
-import { Config, AppContext, AuthState } from "./custom-types.js";
+import { AppContext, AuthState } from "./custom-types.js";
 import { requireField, loadConfig } from "./config.js";
-import { defaultUserAgent } from "./utils.js";
-
-function resolveUserAgent(config: Config) {
-  return (
-    config["user.agent"]?.trim() ||
-    process.env.CZDS_USER_AGENT?.trim() ||
-    defaultUserAgent
-  );
-}
+import { resolveUserAgent } from "./utils.js";
 
 /**
  * Parse a filename from a Content-Disposition header value.
@@ -111,6 +103,9 @@ function filterLinks(links: string[], tlds: string[]) {
   return { matched, missing };
 }
 
+/**
+ * Fetch the list of available zone download links from the CZDS API.
+ */
 async function fetchZones(context: AppContext, authState: AuthState) {
   const linksUrl = `${context.czdsBaseUrl.replace(/\/+$/, "")}/czds/downloads/links`;
   const response = await axios.get(linksUrl, {
@@ -134,12 +129,7 @@ async function fetchZones(context: AppContext, authState: AuthState) {
     console.log(
       "Access token expired when listing zone links. Re-authenticating..."
     );
-    authState.token = await authenticate(
-      context.username,
-      context.password,
-      context.authBaseUrl,
-      context.userAgent
-    );
+    authState.token = await authenticate(context);
     return fetchZones(context, authState);
   }
 
@@ -160,6 +150,9 @@ async function fetchZones(context: AppContext, authState: AuthState) {
   );
 }
 
+/**
+ * Download a single zone file from the CZDS API.
+ */
 async function downloadZone(
   url: string,
   context: AppContext,
@@ -172,6 +165,7 @@ async function downloadZone(
       Authorization: `Bearer ${authState.token}`,
       "User-Agent": context.userAgent,
     },
+    responseType: "stream",
   });
 
   if (response.status === 200) {
@@ -224,12 +218,7 @@ async function downloadZone(
     console.log(
       "Access token expired while downloading zone. Re-authenticating..."
     );
-    authState.token = await authenticate(
-      context.username,
-      context.password,
-      context.authBaseUrl,
-      context.userAgent
-    );
+    authState.token = await authenticate(context);
     await downloadZone(url, context, authState, outputDirectory);
     return;
   }
@@ -261,6 +250,9 @@ async function downloadZone(
   );
 }
 
+/**
+ * Download multiple zone files from the CZDS API.
+ */
 async function downloadZoneFiles(
   links: string[],
   context: AppContext,
@@ -316,7 +308,7 @@ export async function run() {
   };
 
   console.log(`Authenticating CZDS user ${username}`);
-  const token = await authenticate(username, password, authBaseUrl, userAgent);
+  const token = await authenticate(context);
   const authState: AuthState = { token };
 
   const zoneLinks = await fetchZones(context, authState);
