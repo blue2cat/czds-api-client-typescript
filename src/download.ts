@@ -1,77 +1,72 @@
+/* Node.js modules */
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 
-import authenticate from "./authenticate.js";
+/* Third-party modules */
+import axios from "axios";
+
+/* Local modules */
+import { authenticate } from "./authenticate.js";
 import extractZoneArchive from "./extract.js";
-import { doRequest } from "./http.js";
+import { AppContext, AuthState } from "./custom-types.js";
+import { requireField, loadConfig } from "./config.js";
+import { resolveUserAgent } from "./utils.js";
 
-type Config = {
-  "icann.account.username": string;
-  "icann.account.password": string;
-  "authentication.base.url": string;
-  "czds.base.url": string;
-  tlds?: string[];
-  "working.directory"?: string;
-  "user.agent"?: string;
-};
-
-interface AppContext {
-  username: string;
-  password: string;
-  authBaseUrl: string;
-  czdsBaseUrl: string;
-  userAgent: string;
-  workingDirectory: string;
-  tlds: string[];
-}
-
-interface AuthState {
-  token: string;
-}
-
-function loadConfig(): Config {
-  try {
-    if (process.env.CZDS_CONFIG) {
-      return JSON.parse(process.env.CZDS_CONFIG);
-    }
-    const cfgPath = path.resolve(process.cwd(), "config.json");
-    const raw = fs.readFileSync(cfgPath, "utf8");
-    return JSON.parse(raw);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`Error loading config.json file: ${message}`);
-    process.exit(1);
-  }
-}
-
-function requireField<T extends string>(value: T | undefined, name: string) {
-  if (!value) {
-    console.error(`'${name}' parameter not found in the config.json file`);
-    process.exit(1);
-  }
-  return value;
-}
-
-function resolveUserAgent(config: Config): string {
-  const candidate =
-    config["user.agent"]?.trim() || process.env.CZDS_USER_AGENT?.trim();
-  if (candidate) return candidate;
-  return "czds-client-typescript/1.0.0"; // (+https://github.com/blue2cat/czds-api-client-typescript)";
-}
-
-function parseFilenameFromContentDisposition(
-  header?: string | string[]
-): string | null {
-  if (!header) return null;
+/**
+ * Parse a filename from a Content-Disposition header value.
+ */
+function parseFilename(header?: string | string[]) {
   const value = Array.isArray(header) ? header[0] : header;
-  const match = value.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
-  return match?.[1] ?? null;
+  if (!value) return null;
+  const m = value.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return m ? m[1] : null;
 }
 
-function extractTldFromLink(link: string): string | null {
+/**
+ * Determine a zone file version string from the Last-Modified header.
+ */
+function determineZoneVersion(headers: Record<string, string | undefined>) {
+  const lastModified = headers["last-modified"];
+  if (lastModified) {
+    const parsed = new Date(lastModified);
+    if (!Number.isNaN(parsed.getTime())) {
+      const iso = parsed.toISOString();
+      return iso.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    }
+  }
+  return;
+}
+
+function appendVersion(filename: string, version: string) {
+  if (!version) return filename;
+
+  const normalizedVersion = version.replace(/[^A-Za-z0-9._-]/g, "");
+  if (!normalizedVersion) return filename;
+
+  if (filename.includes(normalizedVersion)) {
+    return filename;
+  }
+
+  const gzMatch = filename.match(/(\.txt)?\.gz$/i);
+  if (gzMatch) {
+    const suffix = gzMatch[0];
+    const base = filename.slice(0, -suffix.length);
+    return `${base}-${normalizedVersion}${suffix}`;
+  }
+
+  const ext = path.extname(filename);
+  if (!ext) {
+    return `${filename}-${normalizedVersion}`;
+  }
+
+  const base = filename.slice(0, -ext.length);
+  return `${base}-${normalizedVersion}${ext}`;
+}
+
+function extractTldFromLink(link: string) {
   const lastSegment = link.split("/").pop();
   if (!lastSegment || !/\.zone$/i.test(lastSegment)) {
     return null;
@@ -79,10 +74,7 @@ function extractTldFromLink(link: string): string | null {
   return lastSegment.replace(/\.zone$/i, "").toLowerCase();
 }
 
-function filterLinksByTlds(
-  links: string[],
-  tlds: string[]
-): { matched: string[]; missing: string[] } {
+function filterLinks(links: string[], tlds: string[]) {
   if (!tlds.length) {
     return { matched: links, missing: [] };
   }
@@ -111,12 +103,17 @@ function filterLinksByTlds(
   return { matched, missing };
 }
 
-async function fetchZoneLinks(context: AppContext, authState: AuthState) {
+/**
+ * Fetch the list of available zone download links from the CZDS API.
+ */
+async function fetchZones(context: AppContext, authState: AuthState) {
   const linksUrl = `${context.czdsBaseUrl.replace(/\/+$/, "")}/czds/downloads/links`;
-  const response = await doRequest<string[]>({
-    url: linksUrl,
-    accessToken: authState.token,
-    userAgent: context.userAgent,
+  const response = await axios.get(linksUrl, {
+    headers: {
+      Authorization: `Bearer ${authState.token}`,
+      "User-Agent": context.userAgent,
+      Accept: "application/json",
+    },
   });
 
   if (response.status === 200) {
@@ -132,13 +129,8 @@ async function fetchZoneLinks(context: AppContext, authState: AuthState) {
     console.log(
       "Access token expired when listing zone links. Re-authenticating..."
     );
-    authState.token = await authenticate(
-      context.username,
-      context.password,
-      context.authBaseUrl,
-      context.userAgent
-    );
-    return fetchZoneLinks(context, authState);
+    authState.token = await authenticate(context);
+    return fetchZones(context, authState);
   }
 
   if (response.status === 429) {
@@ -158,30 +150,39 @@ async function fetchZoneLinks(context: AppContext, authState: AuthState) {
   );
 }
 
-async function downloadOneZone(
+/**
+ * Download a single zone file from the CZDS API.
+ */
+async function downloadZone(
   url: string,
   context: AppContext,
   authState: AuthState,
   outputDirectory: string
 ) {
   console.log(`${new Date().toISOString()}: Downloading zone file from ${url}`);
-  const response = await doRequest<Readable>({
-    url,
-    accessToken: authState.token,
-    userAgent: context.userAgent,
+  const response = await axios.get(url, {
+    headers: {
+      Authorization: `Bearer ${authState.token}`,
+      "User-Agent": context.userAgent,
+    },
     responseType: "stream",
-    accept: "text/dns",
-    addContentTypeHeader: false,
   });
 
   if (response.status === 200) {
     const contentDisposition = response.headers["content-disposition"];
-    let filename = parseFilenameFromContentDisposition(contentDisposition);
+    let filename = parseFilename(contentDisposition);
 
     if (!filename) {
       const lastSegment = url.split("/").pop() ?? "downloaded.zone";
       const baseName = lastSegment.replace(/\.zone$/i, "");
       filename = `${baseName}.txt.gz`;
+    }
+
+    const version = determineZoneVersion(
+      response.headers as Record<string, string | undefined>
+    );
+    if (version) {
+      filename = appendVersion(filename, version);
     }
 
     filename = path.basename(filename);
@@ -217,13 +218,8 @@ async function downloadOneZone(
     console.log(
       "Access token expired while downloading zone. Re-authenticating..."
     );
-    authState.token = await authenticate(
-      context.username,
-      context.password,
-      context.authBaseUrl,
-      context.userAgent
-    );
-    await downloadOneZone(url, context, authState, outputDirectory);
+    authState.token = await authenticate(context);
+    await downloadZone(url, context, authState, outputDirectory);
     return;
   }
 
@@ -254,6 +250,9 @@ async function downloadOneZone(
   );
 }
 
+/**
+ * Download multiple zone files from the CZDS API.
+ */
 async function downloadZoneFiles(
   links: string[],
   context: AppContext,
@@ -269,7 +268,7 @@ async function downloadZoneFiles(
 
   for (const link of links) {
     try {
-      await downloadOneZone(link, context, authState, outputDirectory);
+      await downloadZone(link, context, authState, outputDirectory);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`Unexpected error while downloading ${link}: ${message}`);
@@ -277,7 +276,7 @@ async function downloadZoneFiles(
   }
 }
 
-export async function run(): Promise<void> {
+export async function run() {
   const config = loadConfig();
   const username = requireField(
     config["icann.account.username"],
@@ -309,11 +308,11 @@ export async function run(): Promise<void> {
   };
 
   console.log(`Authenticating CZDS user ${username}`);
-  const token = await authenticate(username, password, authBaseUrl, userAgent);
+  const token = await authenticate(context);
   const authState: AuthState = { token };
 
-  const zoneLinks = await fetchZoneLinks(context, authState);
-  const { matched, missing } = filterLinksByTlds(zoneLinks, tlds);
+  const zoneLinks = await fetchZones(context, authState);
+  const { matched, missing } = filterLinks(zoneLinks, tlds);
 
   if (missing.length) {
     console.warn(
