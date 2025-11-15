@@ -1,36 +1,17 @@
+/* Node.js modules */
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 
-import authenticate from "./authenticate.js";
+/* Third-party modules */
+import axios, { AxiosHeaders } from "axios";
+
+/* Local modules */
+import { authenticate } from "./authenticate.js";
 import extractZoneArchive from "./extract.js";
-import { doRequest } from "./http.js";
-
-type Config = {
-  "icann.account.username": string;
-  "icann.account.password": string;
-  "authentication.base.url": string;
-  "czds.base.url": string;
-  tlds?: string[];
-  "working.directory"?: string;
-  "user.agent"?: string;
-};
-
-interface AppContext {
-  username: string;
-  password: string;
-  authBaseUrl: string;
-  czdsBaseUrl: string;
-  userAgent: string;
-  workingDirectory: string;
-  tlds: string[];
-}
-
-interface AuthState {
-  token: string;
-}
+import type { Config, AppContext, AuthState } from "./custom-types.js";
 
 function loadConfig(): Config {
   try {
@@ -55,7 +36,7 @@ function requireField<T extends string>(value: T | undefined, name: string) {
   return value;
 }
 
-function resolveUserAgent(config: Config): string {
+function resolveUserAgent(config: Config) {
   const candidate =
     config["user.agent"]?.trim() || process.env.CZDS_USER_AGENT?.trim();
   if (candidate) return candidate;
@@ -114,7 +95,7 @@ function appendVersionToFilename(filename: string, version: string) {
   return `${base}-${normalizedVersion}${ext}`;
 }
 
-function extractTldFromLink(link: string): string | null {
+function extractTldFromLink(link: string) {
   const lastSegment = link.split("/").pop();
   if (!lastSegment || !/\.zone$/i.test(lastSegment)) {
     return null;
@@ -122,10 +103,7 @@ function extractTldFromLink(link: string): string | null {
   return lastSegment.replace(/\.zone$/i, "").toLowerCase();
 }
 
-function filterLinksByTlds(
-  links: string[],
-  tlds: string[]
-): { matched: string[]; missing: string[] } {
+function filterLinksByTlds(links: string[], tlds: string[]) {
   if (!tlds.length) {
     return { matched: links, missing: [] };
   }
@@ -156,10 +134,13 @@ function filterLinksByTlds(
 
 async function fetchZoneLinks(context: AppContext, authState: AuthState) {
   const linksUrl = `${context.czdsBaseUrl.replace(/\/+$/, "")}/czds/downloads/links`;
-  const response = await doRequest<string[]>({
-    url: linksUrl,
-    accessToken: authState.token,
-    userAgent: context.userAgent,
+  const response = await axios.get(linksUrl, {
+    headers: {
+      Authorization: `Bearer ${authState.token}`,
+      "User-Agent": context.userAgent,
+      Accept: "application/json",
+    },
+    validateStatus: () => true,
   });
 
   if (response.status === 200) {
@@ -208,13 +189,14 @@ async function downloadOneZone(
   outputDirectory: string
 ) {
   console.log(`${new Date().toISOString()}: Downloading zone file from ${url}`);
-  const response = await doRequest<Readable>({
-    url,
-    accessToken: authState.token,
-    userAgent: context.userAgent,
+  const response = await axios.get(url, {
+    headers: {
+      Authorization: `Bearer ${authState.token}`,
+      "User-Agent": context.userAgent,
+      Accept: "text/dns",
+    },
     responseType: "stream",
-    accept: "text/dns",
-    addContentTypeHeader: false,
+    validateStatus: () => true,
   });
 
   if (response.status === 200) {
@@ -327,7 +309,7 @@ async function downloadZoneFiles(
   }
 }
 
-export async function run(): Promise<void> {
+export async function run() {
   const config = loadConfig();
   const username = requireField(
     config["icann.account.username"],
