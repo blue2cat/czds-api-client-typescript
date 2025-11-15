@@ -59,7 +59,7 @@ function resolveUserAgent(config: Config): string {
   const candidate =
     config["user.agent"]?.trim() || process.env.CZDS_USER_AGENT?.trim();
   if (candidate) return candidate;
-  return "czds-client-typescript/1.0.0"; // (+https://github.com/blue2cat/czds-api-client-typescript)";
+  return "czds-client-typescript/1.0.0 (+https://github.com/blue2cat/czds-api-client-typescript)";
 }
 
 function parseFilenameFromContentDisposition(
@@ -69,6 +69,50 @@ function parseFilenameFromContentDisposition(
   const value = Array.isArray(header) ? header[0] : header;
   const match = value.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
   return match?.[1] ?? null;
+}
+
+/**
+ * Determine a zone file version string from HTTP headers.
+ */
+function determineZoneVersion(headers: Record<string, string | undefined>) {
+  const lastModified = headers["last-modified"];
+  if (lastModified) {
+    const parsed = new Date(lastModified);
+    if (!Number.isNaN(parsed.getTime())) {
+      const iso = parsed.toISOString();
+      return iso
+        .replace(/[-:]/g, "")
+        .replace(/\.\d{3}Z$/, "Z")
+        .replace(/Z$/, "Z");
+    }
+  }
+  return null;
+}
+
+function appendVersionToFilename(filename: string, version: string) {
+  if (!version) return filename;
+
+  const normalizedVersion = version.replace(/[^A-Za-z0-9._-]/g, "");
+  if (!normalizedVersion) return filename;
+
+  if (filename.includes(normalizedVersion)) {
+    return filename;
+  }
+
+  const gzMatch = filename.match(/(\.txt)?\.gz$/i);
+  if (gzMatch) {
+    const suffix = gzMatch[0];
+    const base = filename.slice(0, -suffix.length);
+    return `${base}-${normalizedVersion}${suffix}`;
+  }
+
+  const ext = path.extname(filename);
+  if (!ext) {
+    return `${filename}-${normalizedVersion}`;
+  }
+
+  const base = filename.slice(0, -ext.length);
+  return `${base}-${normalizedVersion}${ext}`;
 }
 
 function extractTldFromLink(link: string): string | null {
@@ -182,6 +226,13 @@ async function downloadOneZone(
       const lastSegment = url.split("/").pop() ?? "downloaded.zone";
       const baseName = lastSegment.replace(/\.zone$/i, "");
       filename = `${baseName}.txt.gz`;
+    }
+
+    const version = determineZoneVersion(
+      response.headers as Record<string, string | undefined>
+    );
+    if (version) {
+      filename = appendVersionToFilename(filename, version);
     }
 
     filename = path.basename(filename);
